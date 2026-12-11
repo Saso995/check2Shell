@@ -377,7 +377,7 @@
         "useavx_avx512_level": 3
       },
       "confidence": "advisory",
-      "source": "CVE-2026-114938 mitigation is -XX:UseAVX=2, which restricts HotSpot to AVX2. HotSpot's UseAVX is 0=none, 1=AVX, 2=AVX2, 3=AVX-512, so the VBMI Base64 intrinsic can only be selected at UseAVX>=3",
+      "source": "CVE-2026-114938 has two independent HotSpot mitigations. -XX:UseAVX=2 restricts HotSpot to AVX2, and UseAVX is 0=none, 1=AVX, 2=AVX2, 3=AVX-512, so the VBMI Base64 intrinsic can only be selected at UseAVX>=3. -XX:-UseBASE64Intrinsics turns the Base64 intrinsic off altogether. Either one closes the case; both are read from the JDK default and from every running JVM",
       "updated": "2026-12-11"
     }
   },

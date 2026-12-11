@@ -5,7 +5,7 @@
  | |___| | | |  __/ (__|   < / __/ ___) | | | |  __/ | |
   \____|_| |_|\___|\___|_|\_\_____|____/|_| |_|\___|_|_|
 
-              by Salvatore Bova
+            😇  by Salvatore Bova
 
   Detection-only vulnerability checks -- no exploitation, evidence only.
 ```
@@ -22,7 +22,7 @@ and an explicit list of what that verdict still rests on.
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](#requirements)
 [![Dependencies](https://img.shields.io/badge/dependencies-none%20(stdlib%20only)-brightgreen)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Checkers](https://img.shields.io/badge/checkers-15-orange)](#the-checkers)
+[![Checkers](https://img.shields.io/badge/checkers-16-orange)](#the-checkers)
 [![Exploits](https://img.shields.io/badge/exploits-0-lightgrey)](#the-two-rules)
 
 [Quick start](#quick-start) ·
@@ -51,6 +51,7 @@ and an explicit list of what that verdict still rests on.
 - **Built for ranges.** CIDR, ranges and target files, a thread pool with a per-host limit, a reachability pre-check and a global deadline.
 - **Thresholds live in data.** Every version boundary sits in `versions.json` with its source and confidence level.
 - **Burp-friendly.** One `-x` flag routes every HTTP check through your proxy.
+- **Correlatable.** Every HTTP request carries one `X-Check2Shell-Probe` token per run, so the target's owners can find your scan in their own logs.
 
 ---
 
@@ -68,6 +69,7 @@ and an explicit list of what that verdict still rests on.
 - [Targets](#targets)
 - [Parallelism, pre-check, deadline](#parallelism-pre-check-deadline)
 - [Proxy](#proxy)
+- [Correlation header](#correlation-header)
 - [Exit codes](#exit-codes)
 - [Version thresholds live in data](#version-thresholds-live-in-data)
 - [The checkers](#the-checkers)
@@ -112,7 +114,20 @@ a banner, a bundled version string or an error-page footer is the target
 describing itself, and it can be stale, proxied, spoofed or overridden by a
 distro backport that keeps the old number. Those come back as `potential` at
 `low` severity: visible for review, without drowning the real findings.
-`TRUST_SELF_REPORTED=true` takes such claims at face value instead.
+
+That verdict surprises a first-time reader, so a run that produced one says why
+and names the switch, right after the summary:
+
+```
+[*] 1 checks run | potential=1 | 1 condition left to check
+[*] 1 host is reported at 'low' only because it claims to be patched and nothing
+    corroborates it. That is by design: the version came from the target itself.
+    Use --trust-self-reported, or 'setg TRUST_SELF_REPORTED true' in the
+    console, to close it instead.
+```
+
+The note appears only when the run actually produced such a verdict, and goes
+quiet once the switch is set.
 
 A `not_vulnerable` verdict is reserved for conclusions that do **not** depend on
 the target's own claims:
@@ -361,6 +376,8 @@ or a `skipped` is not a finding and is never classified.
     --probe-timeout SEC  TCP probe timeout (default 2.0)
 -x, --proxy URL          route the HTTP checks through a proxy
     --fail-on LEVEL      none|low|medium|high|critical|vulnerable (default medium)
+    --trust-self-reported
+                         accept a target's own claim of being patched
     --show-versions      print the version thresholds and their provenance
     --no-color           disable ANSI colours
 ```
@@ -373,7 +390,7 @@ Every checker also accepts three common options via `-o`:
 |---|---|---|
 | `TARGET` | (none) | required; normally set by `-t` |
 | `TIMEOUT` | `10.0` | network timeout in seconds |
-| `TRUST_SELF_REPORTED` | `false` | treat a target's claim of being patched as conclusive |
+| `TRUST_SELF_REPORTED` | `false` | treat a target's claim of being patched as conclusive (also `--trust-self-reported`) |
 
 Per-checker options are listed by `info <name>` in the console.
 
@@ -400,12 +417,14 @@ Per-checker options are listed by `info <name>` in the console.
 | `deadline <sec\|off>` | total budget for a `runall` |
 | `precheck [on\|off]` | reachability probe before the checks |
 | `proxy <url\|off>` | route the HTTP checks through a proxy |
+| `probe [token\|new\|off]` | the per-run correlation header sent with every request |
 | `run`, `check`, `exploit` | run the current checker (all three are the same thing) |
 | `runall [filter]` | run the checkers against every target, in parallel |
 | `results` | everything run in this session |
 | `export report.json` | save the session results as JSON |
 | `reload` | re-read the checkers from disk |
 | `back` | deselect the current checker |
+| `help [command]` | the console's own help |
 | `exit`, `quit` | leave |
 
 </details>
@@ -504,6 +523,40 @@ it up, no checker needs to know. Two consequences worth stating:
 
 ---
 
+## Correlation header
+
+Every HTTP request of a run carries the same token:
+
+```
+X-Check2Shell-Probe: c2s-0fab3e06
+```
+
+One token per **run**, not per request. That is the whole point: the people who
+own the target can grep their access logs for a single string and see exactly
+which requests were this scan. On an authorized engagement it turns "was that
+you?" into a one-command answer, and it costs one header.
+
+The token is announced when the run starts and recorded in the JSON report, so
+the deliverable itself says what to grep for:
+
+```json
+"probe_header": { "X-Check2Shell-Probe": "c2s-0fab3e06" }
+```
+
+| | |
+|---|---|
+| `--probe-token TOKEN` | pin the value, e.g. a ticket number the client already has |
+| `--no-probe-header` | omit the header |
+| `probe [token\|new\|off]` | the same, from the console |
+
+It applies to HTTP checks only: the socket-level checks (SSH banners, TLS
+handshakes, ALPN, the reachability probe) carry no HTTP headers, so those
+connections cannot be tagged. A checker's own headers never collide with it,
+which a full 16-checker run across three targets confirms: 186 requests, one
+token, none missing it.
+
+---
+
 ## Exit codes
 
 Because the tool errs toward false positives, almost every version-based finding
@@ -570,7 +623,7 @@ built-in default nobody can see.
 
 | checker | reference | what it observes |
 |---|---|---|
-| `web/react2shell` | CVE-2025-55182 | Next.js headers, `/_next/` endpoints, RSC markers, and the deployed build from `window.next={version,appDir}` in the client bundles |
+| `web/react2shell` | CVE-2025-55182 (CVE-2025-66478 is a duplicate) | Next.js headers, `/_next/` endpoints, RSC markers, and the deployed build from `window.next={version,appDir}` in the client bundles |
 | `web/php2shell` | CVE-2026-109618 / 109619 | every PHP version string advertised (`X-Powered-By`, `Server`, `phpinfo()`), pre-release suffixes, EOL branches, likely SAPI |
 | `web/brotli2shell` | CVE-2026-111497 | whether the server *decompresses* inbound Brotli (two-byte differential), Node/Envoy/ASP.NET Core hints, ingestion endpoints, Node version |
 | `web/nemesiis` | CVE-2026-142748 | IIS + ASP.NET 4.x, and the System.Web build from the error-page footer, compared per servicing branch |
@@ -586,7 +639,7 @@ built-in default nobody can see.
 
 | checker | reference | what it observes |
 |---|---|---|
-| `misc/java2shell` | CVE-2026-114938 | Java stack; with `MODE=local`, the JDK version, the `avx512_vbmi` CPU flag and the `UseAVX` level of running JVMs |
+| `misc/java2shell` | CVE-2026-114938 | Java stack; with `MODE=local`, the JDK version, the `avx512_vbmi` CPU flag and the `UseAVX` / `UseBASE64Intrinsics` flags of running JVMs |
 | `misc/text4shell` | CVE-2022-42889 | `MODE=local`: `commons-text-*.jar` on the classpath and JSR-223 engines; `MODE=logs`: attempt patterns in logs |
 | `misc/forti2shell` | CVE-2026-121529 | `MODE=local`: installed FortiClient version (macOS plist, Windows registry/filesystem) |
 
@@ -725,13 +778,22 @@ the preconditions in order and stops at the first that rules the host out:
 
 1. JDK branch
 2. the `avx512_vbmi` CPU flag
-3. the JDK's `UseAVX` level
-4. the `-XX:UseAVX` of every running JVM (also read from `JAVA_TOOL_OPTIONS`,
-   `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`)
+3. the JDK's gating flags, where **either one** closes the case:
+   `UseAVX` below 3 (AVX-512 level) or `UseBASE64Intrinsics` off
+4. those same two flags on every running JVM, read from `/proc/*/cmdline` and
+   from `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`
 
-A mixed fleet is reported as `3 of 7 running JVMs can reach AVX-512`, with each
-pid. There is deliberately no upper version bound: the fix shipped in the Oracle
-November 2026 CPU and the resulting build numbers differ per distribution.
+Two independent HotSpot flags gate the vulnerable intrinsic, and a fleet is
+often mitigated through one rather than the other: `-XX:UseAVX=2` keeps Base64
+intrinsics but never selects the AVX-512 VBMI variant, while
+`-XX:-UseBASE64Intrinsics` turns the intrinsic off altogether. The JDK default
+only reflects the host CPU, so a service's command line is the one place a
+mitigated fleet actually shows up.
+
+A mixed fleet is reported as `3 of 7 running JVMs can reach the intrinsic`, with
+each pid and which flag it carries. There is deliberately no upper version
+bound: the fix shipped in the Oracle November 2026 CPU and the resulting build
+numbers differ per distribution.
 
 </details>
 

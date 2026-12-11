@@ -6,12 +6,19 @@ import sys
 
 from .console import BANNER, Console
 from .core.reach import DEFAULT_PROBE_TIMEOUT
-from .core.http import set_default_proxy
+from .core.http import (
+    PROBE_HEADER,
+    new_probe_token,
+    probe_token,
+    set_default_proxy,
+    set_probe_token,
+)
 from .core.registry import Registry
 from .core.report import (
     FAIL_LEVELS,
     by_target,
     format_result,
+    self_reported_note,
     should_fail,
     summary,
     to_json,
@@ -77,6 +84,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "(e.g. http://127.0.0.1:8080 for Burp). Socket-level "
                         "checks -- SSH, TLS, ALPN, the reachability probe -- "
                         "cannot be proxied and go direct")
+    p.add_argument("--probe-token", metavar="TOKEN",
+                   help=f"pin the {PROBE_HEADER} value carried by every HTTP "
+                        "request (default: a fresh c2s-<random> per run). Hand "
+                        "it to the target's owners so they can find this scan "
+                        "in their logs")
+    p.add_argument("--no-probe-header", action="store_true",
+                   help=f"do not send the {PROBE_HEADER} correlation header")
+    p.add_argument("--trust-self-reported", action="store_true",
+                   help="treat a target's own claim of being patched as "
+                        "conclusive. By default such a claim is reported at "
+                        "'low' instead of closed, because the version came "
+                        "from the target itself")
     p.add_argument("--show-versions", action="store_true",
                    help="print the version thresholds and their provenance, "
                         "then exit")
@@ -113,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[!] loading: {err}", file=sys.stderr)
 
     color = not args.no_color and sys.stdout.isatty()
+    if args.no_probe_header:
+        set_probe_token(None)
+    else:
+        set_probe_token(args.probe_token or new_probe_token())
     if args.proxy:
         set_default_proxy(args.proxy)
     console = Console(registry, color=color)
@@ -136,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     options: dict[str, object] = {}
+    if args.trust_self_reported:
+        options["TRUST_SELF_REPORTED"] = "true"
     for pair in args.option:
         key, sep, value = pair.partition("=")
         if not sep:
@@ -172,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
         if not quiet_json:
             extra = f", deadline {args.deadline:g}s" if args.deadline else ""
             print(f"[*] {len(names)} checkers x {len(targets)} targets = {total} jobs{extra}")
+            if token := probe_token():
+                print(f"[*] every HTTP request carries {PROBE_HEADER}: {token}")
 
         results = []
         try:
@@ -194,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
             if len(targets) > 1:
                 print(by_target(results, color=color))
             print(f"[*] {summary(results)}")
+            if note := self_reported_note(results):
+                print(note)
 
         if args.json:
             payload = to_json(results)
@@ -209,7 +238,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # --- interactive mode -------------------------------------------------
     print(BANNER)
-    print(f"  {len(registry)} checkers loaded\n")
+    print(f"  {len(registry)} checkers loaded")
+    if token := probe_token():
+        print(f"  HTTP requests carry {PROBE_HEADER}: {token}")
+    print()
     if targets:
         console.targets = targets
         console.globals["TARGET"] = targets[0]

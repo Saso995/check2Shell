@@ -10,12 +10,13 @@ levels:
     JDK version, the CPU flags and the JVM's effective `UseAVX` level,
     settling the first two preconditions and the advertised mitigation.
 
-    `-XX:UseAVX=2` is the vendor mitigation: it restricts HotSpot to AVX2, and
-    the vulnerable Base64 intrinsic can only be selected at AVX-512 level
-    (UseAVX=3). The JDK default reflects the host CPU, so the flag that really
-    matters is an explicit override on the *running* JVMs -- a machine with
-    AVX-512 whose services all start with `-XX:UseAVX=2` is mitigated, and that
-    is only visible in their command lines.
+    Two HotSpot flags gate the vulnerable intrinsic and either one closes the
+    case: `-XX:UseAVX=2` restricts HotSpot to AVX2, so the AVX-512 VBMI variant
+    is never selected, and `-XX:-UseBASE64Intrinsics` turns the Base64 intrinsic
+    off altogether. Both are checked, on the JDK default and on every running
+    JVM -- the default reflects the host CPU, so the flag that really matters is
+    an explicit override in a service's command line, which is the only place a
+    mitigated fleet shows up.
 
 In neither mode is malicious Base64 ever sent.
 """
@@ -35,6 +36,11 @@ from ...core.versiondata import table
 # Version thresholds live in data/versions.json.
 #: the CPU flag the vulnerable path requires
 CPU_FLAG = "avx512_vbmi"
+#: HotSpot flags that gate the vulnerable intrinsic. Either one closes it:
+#: -XX:UseAVX=2 keeps Base64 intrinsics but not the AVX-512 VBMI variant, while
+#: -XX:-UseBASE64Intrinsics turns the Base64 intrinsic off altogether.
+AVX_FLAG = "UseAVX"
+BASE64_FLAG = "UseBASE64Intrinsics"
 
 #: headers and artefacts that give away a Java stack
 JAVA_MARKERS = (
@@ -43,8 +49,9 @@ JAVA_MARKERS = (
 )
 _JAVA_VERSION = re.compile(r"(?:jdk|java|openjdk)[^0-9]{0,8}(\d+(?:\.\d+){0,3})",
                            re.IGNORECASE)
-#: -XX:UseAVX=N, wherever it was set
+#: -XX:UseAVX=N and -XX:-UseBASE64Intrinsics, wherever they were set
 _USEAVX_ARG = re.compile(r"-XX:UseAVX=(\d+)")
+_BASE64_OFF = re.compile(r"-XX:-UseBASE64Intrinsics")
 
 
 class Java2Shell(BaseChecker):
@@ -190,20 +197,31 @@ class Java2Shell(BaseChecker):
                 "not active",
                 evidence=evidence, details=details,
             )
-        # --- the mitigation: can HotSpot reach AVX-512 at all? -------------
-        level, origin = self._jvm_useavx()
-        if level is not None:
-            details["jvm_useavx"] = level
-            details["jvm_useavx_origin"] = origin
+        # --- the mitigations: either flag closes the case ------------------
+        flags = self._jvm_flags()
+        details["jvm_flags"] = {k: v[0] for k, v in flags.items()}
+        for flag, (value, origin) in sorted(flags.items()):
+            evidence.append(f"JDK default {flag}={value} ({origin})")
+
+        if BASE64_FLAG in flags and flags[BASE64_FLAG][0].lower() == "false":
+            return self.safe(
+                f"HotSpot runs with -XX:-{BASE64_FLAG}: the Base64 intrinsic is "
+                "off entirely, so the vulnerable path does not exist",
+                evidence=evidence, details=details,
+            )
+
+        level = None
+        if AVX_FLAG in flags and flags[AVX_FLAG][0].isdigit():
+            level = int(flags[AVX_FLAG][0])
             evidence.append(
-                f"JDK default UseAVX={level} ({origin}); the vulnerable "
-                f"intrinsic needs >= {self._avx512_level}"
+                f"the vulnerable intrinsic needs {AVX_FLAG} >= "
+                f"{self._avx512_level}"
             )
             if level < self._avx512_level:
                 return self.safe(
-                    f"HotSpot runs at UseAVX={level}, below the AVX-512 level "
-                    f"{self._avx512_level}: the Base64 intrinsic cannot be "
-                    "selected",
+                    f"HotSpot runs at {AVX_FLAG}={level}, below the AVX-512 "
+                    f"level {self._avx512_level}: the Base64 intrinsic cannot "
+                    "be selected",
                     evidence=evidence, details=details,
                 )
 
@@ -213,23 +231,29 @@ class Java2Shell(BaseChecker):
         # otherwise read as "scanned, found nothing".
         details["java_processes"] = procs if scanned else "not scanned"
         if procs:
-            exposed = [p for p in procs
-                       if p["useavx"] is None or p["useavx"] >= self._avx512_level]
+            exposed = [
+                p for p in procs
+                if not p["base64_intrinsics_off"]
+                and (p["useavx"] is None or p["useavx"] >= self._avx512_level)
+            ]
             for p in procs:
                 shown = p["useavx"] if p["useavx"] is not None else "unset"
+                extra = f", -{BASE64_FLAG}" if p["base64_intrinsics_off"] else ""
                 evidence.append(
-                    f"pid {p['pid']}: UseAVX={shown} ({p['source']}) "
-                    f"-- {p['cmdline']}"
+                    f"pid {p['pid']}: {AVX_FLAG}={shown}{extra} "
+                    f"({p['source']}) -- {p['cmdline']}"
                 )
             if not exposed:
                 return self.safe(
-                    f"every running JVM ({len(procs)}) starts below UseAVX "
-                    f"{self._avx512_level}: the mitigation is in place",
+                    f"every running JVM ({len(procs)}) starts with a "
+                    "mitigating flag: the vulnerable intrinsic cannot be "
+                    "selected",
                     evidence=evidence, details=details,
                 )
             return self.suspected(
-                f"{len(exposed)} of {len(procs)} running JVMs can reach AVX-512 "
-                f"(UseAVX unset or >= {self._avx512_level})",
+                f"{len(exposed)} of {len(procs)} running JVMs can reach the "
+                f"intrinsic ({AVX_FLAG} unset or >= {self._avx512_level}, and "
+                f"{BASE64_FLAG} not disabled)",
                 evidence=evidence, details=details, severity=Severity.HIGH,
                 unverifiable=[
                     "that those applications decode Base64 from external input "
@@ -245,7 +269,8 @@ class Java2Shell(BaseChecker):
             unverifiable=[
                 "that the application decodes Base64 from external input on the "
                 "accelerated path (this must be settled by reading the code)",
-                "whether the service JVMs start with -XX:UseAVX=2: "
+                f"whether the service JVMs start with -XX:{AVX_FLAG}=2 or "
+                f"-XX:-{BASE64_FLAG}: "
                 + ("no running JVM was found to inspect"
                    if scanned else "process scanning is disabled"),
                 *([self._table_caveat] if self._table_caveat else []),
@@ -253,11 +278,11 @@ class Java2Shell(BaseChecker):
         )
 
     # --- JVM introspection ------------------------------------------------
-    def _jvm_useavx(self) -> tuple[int | None, str]:
-        """Effective UseAVX of a fresh JVM, and where the value came from.
+    def _jvm_flags(self) -> dict[str, tuple[str, str]]:
+        """Both gating flags from a fresh JVM, each with where it came from.
 
-        `default` means HotSpot picked it from the CPU; `command line` means
-        something set it explicitly.
+        `default` means HotSpot picked it (from the CPU, for UseAVX);
+        `command line` means something set it explicitly.
         """
         binary = str(self.get("JAVA_BIN"))
         try:
@@ -266,20 +291,22 @@ class Java2Shell(BaseChecker):
                 capture_output=True, text=True, timeout=30,
             )
         except (OSError, subprocess.SubprocessError):
-            return None, "could not query the JVM"
+            return {}
+        out: dict[str, tuple[str, str]] = {}
         for line in (proc.stdout or "").splitlines():
-            if " UseAVX " not in line:
-                continue
-            match = re.search(r"UseAVX\s*=\s*(\d+)", line)
-            if not match:
-                continue
-            origin = "default"
-            if "{command line}" in line:
-                origin = "command line"
-            elif "{ergonomic}" in line:
-                origin = "ergonomic"
-            return int(match.group(1)), origin
-        return None, "UseAVX not reported by this JVM"
+            for flag in (AVX_FLAG, BASE64_FLAG):
+                if f" {flag} " not in line:
+                    continue
+                match = re.search(rf"{flag}\s*=\s*(\S+)", line)
+                if not match:
+                    continue
+                origin = "default"
+                if "{command line}" in line:
+                    origin = "command line"
+                elif "{ergonomic}" in line:
+                    origin = "ergonomic"
+                out[flag] = (match.group(1), origin)
+        return out
 
     def _java_processes(self) -> list[dict[str, object]]:
         """Running JVMs and any -XX:UseAVX they were started with.
@@ -305,25 +332,35 @@ class Java2Shell(BaseChecker):
             if "java" not in Path(argv[0]).name:
                 continue
 
+            # An override can arrive on argv or through the env vars below.
+            words = list(argv)
+            env_source = None
+            try:
+                environ = (entry / "environ").read_bytes().decode(
+                    errors="replace").split("\x00")
+            except OSError:
+                environ = []
+            for item in environ:
+                name, _, value = item.partition("=")
+                if name in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                            "_JAVA_OPTIONS"):
+                    words.extend(value.split())
+                    env_source = name
+
             level, source = None, "no override"
-            for arg in argv:
-                if match := _USEAVX_ARG.search(arg):
-                    level, source = int(match.group(1)), "command line"
-            if level is None:
-                try:
-                    environ = (entry / "environ").read_bytes().decode(
-                        errors="replace").split("\x00")
-                except OSError:
-                    environ = []
-                for item in environ:
-                    name, _, value = item.partition("=")
-                    if name in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
-                                "_JAVA_OPTIONS"):
-                        if match := _USEAVX_ARG.search(value):
-                            level, source = int(match.group(1)), name
+            base64_off = False
+            for word in words:
+                if match := _USEAVX_ARG.search(word):
+                    level = int(match.group(1))
+                    source = "command line" if word in argv else (env_source or "env")
+                if _BASE64_OFF.search(word):
+                    base64_off = True
+                    if source == "no override":
+                        source = "command line" if word in argv else (env_source or "env")
             out.append({
                 "pid": int(entry.name),
                 "useavx": level,
+                "base64_intrinsics_off": base64_off,
                 "source": source,
                 "cmdline": " ".join(a for a in argv if a)[:120],
             })

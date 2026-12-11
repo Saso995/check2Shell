@@ -5,9 +5,22 @@ import cmd
 import shlex
 
 from .core.checker import BaseChecker
-from .core.http import default_proxy, set_default_proxy
+from .core.http import (
+    PROBE_HEADER,
+    default_proxy,
+    new_probe_token,
+    probe_token,
+    set_default_proxy,
+    set_probe_token,
+)
 from .core.registry import Registry
-from .core.report import by_target, format_result, summary, to_json
+from .core.report import (
+    by_target,
+    format_result,
+    self_reported_note,
+    summary,
+    to_json,
+)
 from .core.result import CheckResult
 from .core.runner import DEFAULT_PER_TARGET, DEFAULT_WORKERS, Runner
 from .core.targets import TargetError, expand_all
@@ -19,7 +32,7 @@ BANNER = r"""
  | |___| | | |  __/ (__|   < / __/ ___) | | | |  __/ | |
   \____|_| |_|\___|\___|_|\_\_____|____/|_| |_|\___|_|_|
 
-              by Salvatore Bova
+            😇  by Salvatore Bova
 
   Detection-only vulnerability checks -- no exploitation, evidence only.
   'help' for commands, 'list' for the available checkers.
@@ -287,6 +300,22 @@ class Console(cmd.Cmd):
         print(f"[*] proxy = {spec}")
         print("    note: SSH, TLS, ALPN and the reachability probe go direct")
 
+    def do_probe(self, arg: str) -> None:
+        """probe [token|new|off] -- the correlation header sent with every request."""
+        spec = arg.strip()
+        if not spec:
+            token = probe_token()
+            print(f"[*] {PROBE_HEADER}: {token or 'not sent'}")
+            return
+        if spec.lower() in ("off", "none"):
+            set_probe_token(None)
+            print(f"[*] {PROBE_HEADER} disabled")
+            return
+        set_probe_token(new_probe_token() if spec.lower() == "new" else spec)
+        print(f"[*] {PROBE_HEADER}: {probe_token()}")
+        print("    hand this to the target's owners: it marks this scan in "
+              "their logs")
+
     def do_deadline(self, arg: str) -> None:
         """deadline [sec|off] -- total budget for a runall."""
         spec = arg.strip().lower()
@@ -353,7 +382,10 @@ class Console(cmd.Cmd):
             print(f"[!] deadline of {self.deadline:g}s exceeded")
         if len(self.targets) > 1:
             print(by_target(batch, color=self.color))
-        print(f"[*] {summary(batch)}\n")
+        print(f"[*] {summary(batch)}")
+        if note := self_reported_note(batch):
+            print(note)
+        print()
 
     def do_results(self, arg: str) -> None:
         """results -- summary of the checks run in this session."""
@@ -366,7 +398,10 @@ class Console(cmd.Cmd):
         print()
         if multi:
             print(by_target(self.results, color=self.color))
-        print(f"[*] {summary(self.results)}\n")
+        print(f"[*] {summary(self.results)}")
+        if note := self_reported_note(self.results):
+            print(note)
+        print()
 
     def do_export(self, arg: str) -> None:
         """export <file.json> -- save the session results as JSON."""

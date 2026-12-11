@@ -104,6 +104,9 @@ class React2Shell(BaseChecker):
     severity = Severity.CRITICAL
     references = [
         "CVE-2025-55182",
+        # Rejected as a duplicate of 55182, but it is the identifier much of
+        # the reporting used, so `search 66478` has to find this checker.
+        "CVE-2025-66478 (duplicate of CVE-2025-55182)",
         "react-server-dom-webpack/parcel/turbopack 19.0.0, 19.1.0, 19.1.1, 19.2.0",
     ]
     authors = ["Salvatore Bova"]

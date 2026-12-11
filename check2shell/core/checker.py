@@ -168,13 +168,16 @@ class BaseChecker(ABC):
         """
         details = dict(details or {})
         details["fix_claim"] = claim
-        details["claim_corroborated"] = False
         if self.get("TRUST_SELF_REPORTED"):
+            # Marked as accepted rather than uncorroborated, so a report does
+            # not go on suggesting the switch that is already set.
+            details["claim_accepted"] = True
             return self.safe(
                 message,
                 evidence=[*(evidence or []), f"claim taken at face value: {claim}"],
                 details=details,
             )
+        details["claim_corroborated"] = False
         return self.result(
             Status.POTENTIAL,
             message=f"{message} -- self-reported, not corroborated",

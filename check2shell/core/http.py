@@ -4,6 +4,7 @@ No mandatory external dependency: the checkers stay portable.
 """
 from __future__ import annotations
 
+import secrets
 import ssl
 import urllib.error
 import urllib.request
@@ -22,6 +23,45 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 DEFAULT_UA = "Check2Shell/0.1 (detection-only)"
+
+#: Correlation header carried by every HTTP request of a run.
+#:
+#: One token per run, not per request: the point is that the people who own the
+#: target can grep their access logs for a single string and see exactly which
+#: requests were this scan. On an authorized engagement that turns "was that
+#: you?" into a one-command answer, and it costs one header.
+#:
+#: It applies to HTTP checks only. The socket-level checks -- SSH banners, TLS
+#: handshakes, ALPN, the reachability probe -- carry no HTTP headers, so those
+#: connections cannot be tagged.
+PROBE_HEADER = "X-Check2Shell-Probe"
+_probe_token: str | None = None
+_probe_enabled = True
+
+
+def new_probe_token() -> str:
+    return f"c2s-{secrets.token_hex(4)}"
+
+
+def set_probe_token(token: str | None) -> None:
+    """Pin the run's token, or pass None to stop sending the header."""
+    global _probe_token, _probe_enabled
+    if token is None:
+        _probe_enabled = False
+        _probe_token = None
+        return
+    _probe_enabled = True
+    _probe_token = token.strip() or new_probe_token()
+
+
+def probe_token() -> str | None:
+    """The run's token, minted on first use so a library caller gets one too."""
+    global _probe_token
+    if not _probe_enabled:
+        return None
+    if _probe_token is None:
+        _probe_token = new_probe_token()
+    return _probe_token
 
 #: Process-wide HTTP(S) proxy, set once from the CLI or the console. A proxy is
 #: a transport concern, not a per-checker one: routing a run through Burp should
@@ -80,6 +120,9 @@ def get(
     a payload.
     """
     hdrs = {"User-Agent": DEFAULT_UA}
+    if token := probe_token():
+        hdrs[PROBE_HEADER] = token
+    # A caller's headers win, so a checker can still override either of these.
     hdrs.update(headers or {})
     req = urllib.request.Request(url, headers=hdrs, method=method, data=data)
 

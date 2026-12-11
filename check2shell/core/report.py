@@ -120,7 +120,8 @@ def summary(results: list[CheckResult]) -> str:
     for r in results:
         counts[r.status.value] = counts.get(r.status.value, 0) + 1
     parts = [f"{k}={v}" for k, v in sorted(counts.items())]
-    line = f"{len(results)} checks run | " + " ".join(parts)
+    noun = "check" if len(results) == 1 else "checks"
+    line = f"{len(results)} {noun} run | " + " ".join(parts)
     # How much of the result set is still an open question is worth one number.
     open_items = sum(len(r.to_verify) for r in results if r.positive)
     if open_items:
@@ -140,10 +141,15 @@ def to_json(results: list[CheckResult], *, indent: int = 2) -> str:
         results,
         key=lambda r: (not r.positive, rank.get(r.severity, 99), r.checker),
     )
+    # The correlation token belongs in the deliverable: whoever reads the
+    # report needs to know which string to grep for in their own logs.
+    from .http import PROBE_HEADER, probe_token
+
     payload = {
         "tool": "Check2Shell",
         "author": "Salvatore Bova",
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "probe_header": {PROBE_HEADER: probe_token()} if probe_token() else None,
         "total": len(results),
         "findings": [r.to_dict() for r in ordered],
     }
@@ -220,3 +226,29 @@ def should_fail(results: list[CheckResult], threshold: str) -> bool:
         raise ValueError(f"unknown --fail-on threshold: {threshold}")
     return any(r.positive and rank.get(r.severity.value, 99) <= limit
                for r in results)
+
+
+def self_reported_note(results: list[CheckResult]) -> str | None:
+    """A one-liner naming the switch, when the run produced such a verdict.
+
+    The behaviour is deliberate -- a target's own claim of being patched is not
+    evidence -- but it surprises a first-time reader, who then reaches for
+    `--help` rather than the README. So the note appears exactly when it is
+    relevant and stays quiet otherwise.
+    """
+    claimed = [r for r in results if r.details.get("claim_corroborated") is False]
+    if not claimed:
+        return None
+    if len(claimed) == 1:
+        head = "1 host is reported at 'low' only because it claims to be patched"
+        tail = "close it"
+    else:
+        head = (f"{len(claimed)} hosts are reported at 'low' only because they "
+                "claim to be patched")
+        tail = "close them"
+    return (
+        f"[*] {head} and nothing corroborates it.\n"
+        "    That is by design: the version came from the target itself. Use "
+        f"--trust-self-reported, or 'setg TRUST_SELF_REPORTED true' in the "
+        f"console, to {tail} instead."
+    )
