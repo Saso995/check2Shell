@@ -11,7 +11,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import alpn_protocols, base_url, host_port, tech_hints
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 
 _VIEWSTATE = re.compile(
     r"name=[\"']__VIEWSTATE[\"']|__VIEWSTATEGENERATOR|__EVENTVALIDATION"
@@ -68,8 +68,11 @@ class IIS2Bleed(BaseChecker):
                              evidence=evidence)
 
         unverifiable = [
-            "the presence of an 8.3 short name for web.config (the default on "
-            "the system volume, but not observable remotely)",
+            OpenItem(
+                "the presence of an 8.3 short name for web.config (the default "
+                "on the system volume, but not observable remotely)",
+                "dir /x C:\\inetpub\\wwwroot\\web.config",
+            ),
             "the HTTP.sys version and its patch level",
             "that the machineKey is static rather than auto-generated per application",
         ]

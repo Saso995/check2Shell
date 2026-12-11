@@ -30,7 +30,7 @@ from ...core.fingerprint import (
     version_lt,
 )
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 # Thresholds live in data/versions.json. Patch levels do not take part in the
@@ -109,8 +109,13 @@ class VBulletin2Shell(BaseChecker):
             return self.safe("no sign of vBulletin", details=details)
 
         unverifiable = [
-            "the exact patch level (PL1 fixes the issue without changing the "
-            "major version: 6.2.2/6.2.3/6.2.4 PL1 are not affected)",
+            OpenItem(
+                "the exact patch level (PL1 fixes the issue without changing "
+                "the major version: 6.2.2/6.2.3/6.2.4 PL1 are not affected) -- "
+                "the AdminCP footer and the core config both carry it",
+                "grep -rn 'PATCH_LEVEL\\|SIMPLEVERSION' "
+                "includes/class_core.php core/",
+            ),
             *([caveat] if caveat else []),
         ]
 

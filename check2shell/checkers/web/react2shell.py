@@ -41,7 +41,7 @@ from ...core.fingerprint import (
     version_lt,
 )
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 
@@ -197,9 +197,15 @@ class React2Shell(BaseChecker):
                     f"the deployed build falls in the affected range: {note}",
                     evidence=evidence, details=details,
                     unverifiable=[
-                        "the exact react-server-dom-* version (affected are "
-                        f"{', '.join(self._affected_pkgs)}): the pinned React "
-                        "build stands in for it -- confirm against the lockfile",
+                        OpenItem(
+                            "the exact react-server-dom-* version (affected "
+                            f"are {', '.join(self._affected_pkgs)}): the "
+                            "pinned React build stands in for it -- the "
+                            "lockfile is authoritative",
+                            "grep -A2 'react-server-dom' "
+                            "package-lock.json pnpm-lock.yaml yarn.lock "
+                            "2>/dev/null | grep -E 'version|resolution'",
+                        ),
                         "the presence of a Server Function endpoint reachable "
                         "from outside",
                         *self._table_caveats,

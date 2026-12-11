@@ -245,6 +245,52 @@
       "updated": "2026-12-11"
     }
   },
+  "web/wp2shell": {
+    "fixed": {
+      "values": {
+        "6.9": [
+          6,
+          9,
+          5
+        ],
+        "7.0": [
+          7,
+          0,
+          2
+        ]
+      },
+      "confidence": "advisory",
+      "source": "CVE-2026-63030 + CVE-2026-60137 (wp2shell). Two independent sources agree: Rapid7 analysis https://www.rapid7.com/blog/post/etr-cve-2026-63030-wp2shell-a-critical-remote-code-execution-vulnerability-in-wordpress-core/ and 0xjessie21/wp2shell-checker -- affected 6.9.0-6.9.4 and 7.0.0-7.0.1, fixed in 6.9.5 and 7.0.2 (7.1 Beta 2 on the 7.1 branch)",
+      "updated": "2026-12-11"
+    },
+    "chain_branches": {
+      "values": [
+        [
+          6,
+          9
+        ],
+        [
+          7,
+          0
+        ]
+      ],
+      "confidence": "advisory",
+      "source": "Both sources above scope the batch route confusion to 6.9 and 7.0 only; Rapid7 states versions earlier than 6.9 are not affected by CVE-2026-63030",
+      "updated": "2026-12-11"
+    },
+    "sqli_only_fixed": {
+      "values": {
+        "6.8": [
+          6,
+          8,
+          6
+        ]
+      },
+      "confidence": "unconfirmed",
+      "source": "DISPUTED, most likely NOT affected. Two primary sources (Rapid7 and 0xjessie21/wp2shell-checker) do not list the 6.8 branch at all and name no 6.8.6 release; only secondary reporting puts CVE-2026-60137 at 6.8.0-6.8.5. Kept as a reduced-severity finding because the framework errs toward false positives, and because without the route confusion the injection needs an authenticated user anyway. Remove this table once the WordPress release archive settles it",
+      "updated": "2026-12-11"
+    }
+  },
   "web/spring4shell": {
     "fixed": {
       "values": {

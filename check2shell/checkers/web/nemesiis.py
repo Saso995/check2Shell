@@ -30,7 +30,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, parse_version, tech_hints, version_lt
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 #: The vulnerable code path lives in System.Web 4.x. A CLR 2.0 application pool
@@ -82,11 +82,19 @@ class NemesIIS(BaseChecker):
     #: preconditions that cannot be observed from outside, in the order the
     #: upstream advisory lists them
     UNVERIFIABLE = [
-        "the application's targetFramework: the traversal only reaches the "
-        "compile stage when it is < 4.6.2 or unset; >= 4.6.2 mitigates "
-        "(web.config, not remotely observable)",
-        "whether <compilation debug=\"true\"/> is set: it does not protect the "
-        "host, but it turns the execution into an HTTP 500 compilation error",
+        OpenItem(
+            "the application's targetFramework: the traversal only reaches the "
+            "compile stage when it is < 4.6.2 or unset; >= 4.6.2 mitigates "
+            "(web.config, not remotely observable)",
+            "findstr /I \"targetFramework compilation\" "
+            "C:\\inetpub\\wwwroot\\web.config",
+        ),
+        OpenItem(
+            "whether <compilation debug=\"true\"/> is set: it does not protect "
+            "the host, but it turns the execution into an HTTP 500 "
+            "compilation error",
+            "findstr /I \"debug=\" C:\\inetpub\\wwwroot\\web.config",
+        ),
         "that *classic* ASP.NET 4.x is enabled (not just ASP.NET Core behind "
         "the IIS reverse proxy)",
     ]

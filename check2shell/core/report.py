@@ -17,6 +17,7 @@ DIM = "\033[2m"
 #: yellow for open -- and the labels differ too, so --no-color loses nothing.
 EVIDENCE_COLOR = "\033[32m"       # green: observed
 TO_VERIFY_COLOR = "\033[33m"      # yellow: still open
+COMMAND_COLOR = "\033[36m"        # cyan: a line you can paste
 SEVERITY_COLOR = {
     Severity.CRITICAL: "\033[1;31m",
     Severity.HIGH: "\033[31m",
@@ -99,7 +100,13 @@ def format_result(
             tag = f"{TO_VERIFY_MARK} to check:"
             if color:
                 tag = f"{TO_VERIFY_COLOR}{tag}{RESET}"
-            lines.append(f"      {tag} {item}")
+            lines.append(f"      {tag} {item.text}")
+            if item.command:
+                # Indented under its condition and marked with a prompt, so it
+                # reads as something to paste rather than as more prose.
+                cmd = f"$ {item.command}"
+                lines.append(f"        {COMMAND_COLOR}{cmd}{RESET}" if color
+                             else f"        {cmd}")
 
     if verbose and res.details:
         for key, value in res.details.items():
@@ -119,6 +126,10 @@ def summary(results: list[CheckResult]) -> str:
     if open_items:
         noun = "condition" if open_items == 1 else "conditions"
         line += f" | {open_items} {noun} left to check"
+        runnable = sum(1 for r in results if r.positive
+                       for i in r.to_verify if i.command)
+        if runnable:
+            line += f" ({runnable} with a command)"
     return line
 
 

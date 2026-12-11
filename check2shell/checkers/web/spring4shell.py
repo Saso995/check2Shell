@@ -16,7 +16,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, parse_version, tech_hints, version_lt
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 #: below this bound we are on a branch that is no longer maintained
@@ -192,8 +192,13 @@ class Spring4Shell(BaseChecker):
                 "risk on the classic path, not zero",
                 evidence=evidence, details=details, severity=Severity.MEDIUM,
                 unverifiable=[*unverifiable,
-                              "the presence of a controller with POJO data binding "
-                              "reachable from outside"],
+                              OpenItem(
+                                  "the presence of a controller with POJO data "
+                                  "binding reachable from outside",
+                                  "grep -rnE "
+                                  "'@(Request|Get|Post)Mapping' src/main/java "
+                                  "| head",
+                              )],
             )
         if war == "war-on-tomcat":
             return self.suspected(
@@ -201,8 +206,13 @@ class Spring4Shell(BaseChecker):
                 "classic path is present",
                 evidence=evidence, details=details,
                 unverifiable=[*unverifiable,
-                              "the presence of a controller with POJO data binding "
-                              "reachable from outside"],
+                              OpenItem(
+                                  "the presence of a controller with POJO data "
+                                  "binding reachable from outside",
+                                  "grep -rnE "
+                                  "'@(Request|Get|Post)Mapping' src/main/java "
+                                  "| head",
+                              )],
             )
         return self.suspected(
             "Spring detected, deployment shape undetermined",

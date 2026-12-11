@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-from .result import CheckResult, Severity, Status
+from .result import CheckResult, OpenItem, Severity, Status
 
 
 @dataclass
@@ -115,7 +115,7 @@ class BaseChecker(ABC):
         *,
         message: str = "",
         evidence: list[str] | None = None,
-        to_verify: list[str] | None = None,
+        to_verify: list[OpenItem | tuple[str, str] | str] | None = None,
         details: dict[str, Any] | None = None,
         severity: Severity | None = None,
     ) -> CheckResult:
@@ -131,7 +131,7 @@ class BaseChecker(ABC):
             severity=severity,
             message=message,
             evidence=evidence or [],
-            to_verify=to_verify or [],
+            to_verify=[OpenItem.of(i) for i in (to_verify or []) if i],
             details=details or {},
         )
 
@@ -180,8 +180,11 @@ class BaseChecker(ABC):
             message=f"{message} -- self-reported, not corroborated",
             evidence=evidence,
             to_verify=[
-                f"the claim that the target is patched ({claim}): it comes from "
-                "the target itself -- confirm on the host before closing this",
+                OpenItem(
+                    f"the claim that the target is patched ({claim}): it comes "
+                    "from the target itself -- confirm on the host before "
+                    "closing this",
+                ),
             ],
             details=details,
             severity=Severity.LOW,
@@ -191,7 +194,7 @@ class BaseChecker(ABC):
         self,
         message: str,
         *,
-        unverifiable: list[str],
+        unverifiable: list[OpenItem | tuple[str, str] | str],
         evidence: list[str] | None = None,
         details: dict[str, Any] | None = None,
         severity: Severity | None = None,

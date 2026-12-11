@@ -33,7 +33,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, in_affected_branch, parse_version, tech_hints
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 # Node and Brotli thresholds live in data/versions.json.
@@ -169,11 +169,21 @@ class Brotli2Shell(BaseChecker):
         unverifiable = [
             "that Brotli decompression is applied to *untrusted* input "
             "(merely compressing responses does not expose anything)",
-            "use of express.json(), fetch() against external hosts or "
-            "zlib.brotliDecompress on the reachable path",
-            f"the upstream Brotli library version (affected from "
-            f"{'.'.join(map(str, brotli_floor))}; fixed in {brotli_summary}) "
-            f"and the runtime version ({node_summary}), when not exposed",
+            OpenItem(
+                "use of express.json(), fetch() against external hosts or "
+                "zlib.brotliDecompress on the reachable path",
+                "grep -rnE \"brotliDecompress|express\\.json|fetch\\(\" src/ "
+                "--include='*.[jt]s'",
+            ),
+            OpenItem(
+                f"the upstream Brotli library version (affected from "
+                f"{'.'.join(map(str, brotli_floor))}; fixed in "
+                f"{brotli_summary}) and the runtime version "
+                f"({node_summary}), when not exposed",
+                # process.versions.brotli reports the bundled library version
+                # directly -- this settles the condition rather than hinting at it.
+                "node -v; node -p \"process.versions.brotli ?? 'unknown'\"",
+            ),
             *table_caveats,
         ]
 

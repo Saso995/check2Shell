@@ -45,6 +45,7 @@ and an explicit list of what that verdict still rests on.
 
 - **Observation only.** Banners, version strings, headers, build identifiers and harmless differential responses. No payloads, ever.
 - **Evidence vs. assumptions.** Every finding separates what was *seen* from what is *still open*.
+- **Actionable next steps.** Where a safe, read-only command settles an open condition, the finding prints it.
 - **Errs toward false positives.** A target claiming to be patched is reported for review, not silently dismissed.
 - **Zero dependencies.** Standard library only: drop it on a jump host without a package manager.
 - **Built for ranges.** CIDR, ranges and target files, a thread pool with a per-host limit, a reachability pre-check and a global deadline.
@@ -150,25 +151,39 @@ Every finding separates **what was observed** from **what is still open**:
       + evidence: 8.4.20 from header x-powered-by on /: 8.4.20 < 8.4.27 (branch 8.4)
       + evidence: likely runtime: mod_php
       ? to check: a distro patch that fixes the issue without changing the version number
+        $ php -v; (dpkg -l php* 2>/dev/null || rpm -qa 'php*')
       ? to check: that the banner reflects the build actually serving requests
+        $ php -i | grep -E '^(PHP Version|Server API)'
       ? to check: reachability of an endpoint that accepts multipart uploads
 
-[*] 1 check run | potential=1 | 3 conditions left to check
+[*] 1 check run | potential=1 | 3 conditions left to check (2 with a command)
 ```
 
 | marker | colour | meaning |
 |:---:|:---:|---|
 | `+ evidence` | green | facts the tool saw, each one re-checkable by hand |
 | `? to check` | yellow | conditions the verdict rests on that nobody has confirmed |
+| `$ …` | cyan | a command that settles the condition above it, built against the actual target |
 
 A positive finding always prints its open conditions: a finding whose open
 conditions are hidden reads as more certain than it is. Severity is coloured by
 level (critical bold red, high red, medium yellow, low cyan) and the run closes
 with how many conditions remain.
 
-The two kinds are **labelled** differently as well as coloured, so `--no-color`,
+The markers are **labelled** differently as well as coloured, so `--no-color`,
 a piped log and colour-blind readers lose nothing. In JSON they are separate
-fields: `evidence` and `to_verify`.
+fields: `evidence` is a list of strings, `to_verify` a list of
+`{"text": …, "command": …}`.
+
+Two rules hold for every command. They are **confirmation** steps, never the
+exploit: where settling a condition would mean exploiting the target, the
+command reads code or configuration instead (`grep -rn "author__not_in"
+wp-content/`, `java -XX:+PrintFlagsFinal -version | grep UseAVX`,
+`grep -A2 'react-server-dom' package-lock.json`). And they are **read-only**:
+nothing installs, downloads, writes or restarts anything. A
+`mvnw dependency:tree` was replaced by a `grep` of the build files for exactly
+that reason, since it would have populated `~/.m2` and run a build tool on
+someone else's host. Where no safe command exists there is none.
 
 > [!TIP]
 > A `vulnerable` verdict usually carries no `to check` lines at all: the defect
@@ -532,9 +547,10 @@ Each table carries its own provenance, and that field is not decoration:
 ./c2s --show-versions      # every table, least trustworthy first, with sources
 ```
 
-All **19 tables** currently ship as `advisory`, each naming the advisory,
-release note or vendor bulletin it came from. `--show-versions` is the honest
-answer to "how much of this is verified": keep the unconfirmed count at zero.
+21 of the **22 tables** ship as `advisory`, each naming the advisory, release
+note or vendor bulletin it came from. The one exception is deliberate:
+`wp2shell`'s 6.8 branch, where the sources disagree (see the checker notes).
+`--show-versions` is the honest answer to "how much of this is verified".
 
 Point `CHECK2SHELL_VERSIONS=/path/to/versions.json` at your own file to override
 the shipped one, useful for keeping a team table ahead of the repo. A missing,
@@ -562,6 +578,7 @@ built-in default nobody can see.
 | `web/vbulletin2shell` | CVE-2026-137330 | version from the meta generator / `SIMPLEVERSION`, older-release floor, existence of `/ajax/render/contententry_editor` |
 | `web/spring4shell` | CVE-2022-22965 | Framework version (Actuator or markup), JDK version, WAR-on-Tomcat vs Boot JAR |
 | `web/spring_cloud_function` | CVE-2022-22963 | whether `/functionRouter` is mapped (plain GET), Spring Cloud Function artefacts and version |
+| `web/wp2shell` | CVE-2026-63030 + CVE-2026-60137 | WordPress version (meta generator, feed, `?ver=`), and whether `/wp-json/batch/v1` is routed, read from the REST error code |
 | `web/security_headers` | (hygiene) | missing or weak HTTP security headers |
 | `web/exposed_vcs` | CWE-527 | `.git`/`.svn`/`.hg` metadata reachable over HTTP |
 
@@ -581,6 +598,46 @@ built-in default nobody can see.
 | `network/ssh_banner` | CWE-200 | SSH server version from the handshake banner |
 
 ### Notes that matter in the field
+
+<details>
+<summary><b><code>web/wp2shell</code>: the route, not the desync</b></summary>
+
+<br>
+
+The chain needs both flaws: the `author__not_in` injection, which alone requires
+an authenticated user, and the batch route confusion that opens an
+unauthenticated path to it. The route confusion exists only on 6.9 and 7.0, so
+the branch decides how loud the finding is.
+
+Whether the batch endpoint is routed is read without sending anything it acts
+on. It only accepts POST, so a plain GET cannot be processed, and WordPress
+separates the cases in its own error code: `rest_no_route` (404) when the route
+is absent, `rest_invalid_method` (405) when it exists and refused the verb. Both
+spellings are probed, `/wp-json/batch/v1` and `/?rest_route=/batch/v1`. A 403 is
+reported as *blocked by a filter*, not as absent: a WAF rule and a missing route
+are different facts.
+
+That is weaker than the public checkers, which post a crafted batch body and
+read `block_cannot_read` against `rest_term_invalid` to tell patched from
+vulnerable. Theirs answers a question this one cannot, whether the endpoint
+actually desynchronises, so that request is **printed as the next step rather
+than sent**:
+
+```
+? to check: that the endpoint actually desynchronises: this probe proves only
+            that the route is registered
+  $ curl -sS -X POST 'https://target/wp-json/batch/v1' \
+      -H 'Content-Type: application/json' -d '{"requests":[…]}' \
+      | grep -oE 'block_cannot_read|rest_term_invalid'
+```
+
+One table here is deliberately **not** advisory. Two primary sources scope the
+CVEs to 6.9 and 7.0 and never mention the 6.8 branch; only secondary reporting
+puts the injection at 6.8.0-6.8.5. A 6.8 site is still reported, at `medium`,
+with the disagreement quoted in the finding, which is what the `unconfirmed`
+label is for.
+
+</details>
 
 <details>
 <summary><b><code>web/php2shell</code>: four ways a banner comparison fails</b></summary>
@@ -776,6 +833,19 @@ Put observed facts in `evidence=[...]` and open conditions in `to_verify=[...]`
 (which `suspected()` fills from its `unverifiable=` argument). The split is not
 cosmetic: it is what lets a reader tell a measurement from an assumption, and it
 is what the colours key off.
+
+An open condition is a plain string, or an `OpenItem(text, command)` when a
+safe, read-only command settles it; a `(text, command)` tuple works too.
+
+```python
+from ...core.result import OpenItem
+
+unverifiable=[
+    OpenItem("the installed build, which the banner may misreport",
+             "php -i | grep -E '^(PHP Version|Server API)'"),
+    "whether the vulnerable code path is reachable",   # no safe command exists
+]
+```
 
 ---
 

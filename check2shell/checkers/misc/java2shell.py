@@ -29,7 +29,7 @@ from pathlib import Path
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, parse_version, tech_hints, version_lt
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 # Version thresholds live in data/versions.json.
@@ -114,17 +114,23 @@ class Java2Shell(BaseChecker):
             return self.safe("no sign of a Java stack", details=details)
 
         unverifiable = [
-            f"CPU support for {CPU_FLAG} (AVX-512 VBMI): NOT determinable "
-            "remotely -- needs 'MODE local' on the host, or inventory data",
+            OpenItem(
+                f"CPU support for {CPU_FLAG} (AVX-512 VBMI): NOT determinable "
+                "remotely -- needs 'MODE local' on the host, or inventory data",
+                f"grep -o {CPU_FLAG} /proc/cpuinfo | head -1; "
+                "java -XX:+PrintFlagsFinal -version | grep ' UseAVX '",
+            ),
             "that the application decodes Base64 coming from external input "
             "(Basic Auth, JWT, uploads) on the accelerated path",
             *([self._table_caveat] if self._table_caveat else []),
         ]
         if version is None:
             branches = "/".join(str(b) for b in self._branches)
-            unverifiable.insert(0, f"the JDK version (affected branches "
-                                   f"{branches} from "
-                                   f"{'.'.join(map(str, self._min_affected))})")
+            unverifiable.insert(0, OpenItem(
+                f"the JDK version (affected branches {branches} from "
+                f"{'.'.join(map(str, self._min_affected))})",
+                "java -version 2>&1 | head -1",
+            ))
             return self.suspected(
                 "Java stack detected; none of the three preconditions can be "
                 "confirmed remotely",

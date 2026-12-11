@@ -25,7 +25,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, in_affected_branch, parse_version, tech_hints
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 #: paths that often reveal the version without being intrusive
@@ -77,10 +77,17 @@ class PHP2Shell(BaseChecker):
 
     #: caveats that hold whatever the banner says
     BANNER_CAVEATS = [
-        "a distro patch that fixes the issue without changing the version "
-        "number (e.g. a Debian/RHEL backport)",
-        "that the banner reflects the build actually serving requests "
-        "(a proxy, a cache or `expose_php=Off` can make it lie)",
+        OpenItem(
+            "a distro patch that fixes the issue without changing the version "
+            "number (e.g. a Debian/RHEL backport): the package changelog says "
+            "whether the fix was backported",
+            "php -v; (dpkg -l php* 2>/dev/null || rpm -qa 'php*')",
+        ),
+        OpenItem(
+            "that the banner reflects the build actually serving requests "
+            "(a proxy, a cache or `expose_php=Off` can make it lie)",
+            "php -i | grep -E '^(PHP Version|Server API)'",
+        ),
     ]
 
     def _caveats(self) -> list[str]:

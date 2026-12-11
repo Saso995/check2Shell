@@ -27,7 +27,7 @@ import re
 from ...core.checker import BaseChecker, Option
 from ...core.fingerprint import base_url, parse_version, tech_hints, version_lt
 from ...core.http import get
-from ...core.result import CheckResult, Severity
+from ...core.result import CheckResult, OpenItem, Severity
 from ...core.versiondata import table
 
 #: the default routing endpoint, plus the spellings people configure
@@ -199,8 +199,20 @@ class SpringCloudFunction(BaseChecker):
                 "not readable",
                 evidence=evidence, details=details,
                 unverifiable=[
-                    "the Spring Cloud Function version (affected <= 3.1.6 / "
-                    "3.2.2) -- read it from Actuator or the dependency list",
+                    OpenItem(
+                        "the Spring Cloud Function version (affected <= 3.1.6 "
+                        "/ 3.2.2) -- read it from Actuator or the dependency "
+                        "list",
+                        # Read-only on purpose: `mvnw dependency:tree` would
+                        # populate ~/.m2 and run a build tool on the host.
+                        "grep -rn spring-cloud-function pom.xml build.gradle* "
+                        "2>/dev/null; "
+                        # -maxdepth keeps this from walking a whole production
+                        # filesystem; read-only either way, but not for free.
+                        "find / -maxdepth 6 -name "
+                        "'spring-cloud-function-context-*.jar' 2>/dev/null "
+                        "| head",
+                    ),
                     *unverifiable,
                 ],
             )
