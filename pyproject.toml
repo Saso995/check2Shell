@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "check2shell"
+version = "0.1.0"
+description = "Modular detection-only vulnerability checking framework"
+requires-python = ">=3.10"
+authors = [{name = "Salvatore Bova"}]
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.optional-dependencies]
+# enables reading the expiry date of untrusted certificates
+tls = ["cryptography>=42"]
+
+[project.scripts]
+check2shell = "check2shell.cli:main"
+c2s = "check2shell.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["check2shell*"]
+
+[tool.setuptools.package-data]
+# The version thresholds must ship with the package, and so must the checker
+# template: the README tells readers to copy it, and an installed copy would
+# otherwise not have it.
+check2shell = ["data/*.json", "checkers/*/*.example"]
