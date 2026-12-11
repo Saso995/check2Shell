@@ -1,0 +1,40 @@
+"""Template for a new checker.
+
+Copy this file to checkers/<category>/<name>.py (drop the .example) and fill in
+the metadata. The registry discovers it by itself on the next start (or with
+`reload` from the console).
+
+RULE: you check, you do not exploit. If your code achieves execution, writes to
+the target or extracts data, it is not a checker.
+"""
+from __future__ import annotations
+
+from ...core.checker import BaseChecker, Option
+from ...core.http import get
+from ...core.result import CheckResult, Severity
+
+
+class MyChecker(BaseChecker):
+    name = "misc/my_checker"           # unique id used by `use`
+    description = "One line on what it checks"
+    severity = Severity.MEDIUM         # severity if it turns out affected
+    references = ["CVE-2024-00000"]    # also used by `search`
+    authors = ["your.name"]
+    options = [                        # TARGET and TIMEOUT already exist
+        Option("PORT", "Service port", default=8080),
+        Option("PATH", "Path to check", default="/", required=False),
+    ]
+
+    def check(self) -> CheckResult:
+        url = f"{self.get('TARGET').rstrip('/')}{self.get('PATH')}"
+        resp = get(url, timeout=self.get("TIMEOUT"))
+
+        if "vulnerable-version-signature" in resp.body:
+            return self.vulnerable(
+                "vulnerable version detected",
+                evidence=[f"the response body contains the signature (HTTP {resp.status})"],
+                details={"url": resp.url},
+            )
+        if resp.status == 403:
+            return self.potential("endpoint present but protected, verify manually")
+        return self.safe()
